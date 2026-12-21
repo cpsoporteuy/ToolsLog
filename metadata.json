@@ -1,0 +1,6 @@
+{
+  "name": "ToolsLog",
+  "description": "Caja de herramientas con linterna, lupa, brújula, medición a distancia desde foto con referencia e historial de mediciones con notas y exportación.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

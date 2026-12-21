@@ -1,0 +1,121 @@
+<resources>
+    <string name="app_name">ToolsLog</string>
+
+    <!-- Navigation -->
+    <string name="nav_flashlight">Linterna</string>
+    <string name="nav_magnifier">Lupa</string>
+    <string name="nav_compass">Brújula</string>
+    <string name="nav_measure">Medir</string>
+    <string name="nav_location">Ubicación</string>
+    <string name="nav_history">Historial</string>
+
+    <!-- Common -->
+    <string name="cd_back">Volver</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="action_share">Compartir</string>
+    <string name="action_export">Exportar</string>
+    <string name="action_grant_permission">Permitir cámara</string>
+    <string name="action_close">Cerrar</string>
+
+    <!-- Flashlight -->
+    <string name="flash_title">Linterna</string>
+    <string name="flash_state_on">ENCENDIDA</string>
+    <string name="flash_state_off">APAGADA</string>
+    <string name="flash_mode_solid">Continua</string>
+    <string name="flash_mode_strobe">Estrobo</string>
+    <string name="flash_mode_sos">SOS</string>
+    <string name="flash_mode_screen">Pantalla</string>
+    <string name="flash_brightness">Intensidad</string>
+    <string name="flash_strobe_freq">Frecuencia</string>
+    <string name="flash_no_hardware">Este dispositivo no tiene flash LED. Se activó el modo luz de pantalla.</string>
+    <string name="flash_screen_white">Blanco</string>
+    <string name="flash_screen_warm">Cálido</string>
+    <string name="flash_screen_red">Rojo</string>
+    <string name="flash_tap_to_toggle">Toca el botón central para encender o apagar</string>
+    <string name="flash_sos_caption">Señal internacional de auxilio ··· --- ···</string>
+    <string name="flash_screen_fullscreen">Abrir luz de pantalla</string>
+
+    <!-- Magnifier -->
+    <string name="mag_title">Lupa</string>
+    <string name="mag_zoom">Zoom</string>
+    <string name="mag_exposure">Exposición</string>
+    <string name="mag_freeze">Congelar</string>
+    <string name="mag_resume">En vivo</string>
+    <string name="mag_torch">Linterna</string>
+    <string name="mag_night_mode">Modo nocturno</string>
+    <string name="mag_night_mode_desc">Activa la linterna automáticamente y aplica filtro de alto contraste</string>
+    <string name="mag_filter_normal">Normal</string>
+    <string name="mag_filter_contrast">Contraste</string>
+    <string name="mag_filter_invert">Invertir</string>
+    <string name="mag_filter_amber">Ámbar</string>
+    <string name="mag_pick_photo">Inspeccionar foto</string>
+    <string name="mag_permission_title">Acceso a la cámara</string>
+    <string name="mag_permission_body">ToolsLog necesita la cámara para usar la lupa en vivo y controlar la linterna en modo nocturno.</string>
+    <string name="mag_no_camera">No se detectó cámara en este dispositivo. Puedes cargar una foto para ampliarla con filtros.</string>
+    <string name="mag_frozen_badge">CONGELADA</string>
+    <string name="mag_night_badge">NOCTURNO · ALTO CONTRASTE</string>
+    <string name="mag_live_tip">Pellizca para hacer zoom o toca para enfocar</string>
+    <string name="mag_frozen_tip">Pellizca y arrastra para inspeccionar detalles</string>
+
+    <!-- Compass -->
+    <string name="compass_title">Brújula</string>
+    <string name="compass_lock">Fijar rumbo</string>
+    <string name="compass_unlock">Liberar</string>
+    <string name="compass_target">Objetivo</string>
+    <string name="compass_deviation">Desviación</string>
+    <string name="compass_magnetic">Campo mag.</string>
+    <string name="compass_level">Nivel</string>
+    <string name="compass_accuracy_high">Alta</string>
+    <string name="compass_accuracy_medium">Media</string>
+    <string name="compass_accuracy_low">Calibrar</string>
+    <string name="compass_calibrate_tip">Mueve el dispositivo en forma de ocho (8) para mejorar la precisión.</string>
+    <string name="compass_no_sensor">Este dispositivo no incluye magnetómetro ni vector de rotación.</string>
+    <string name="compass_accuracy_label">Precisión</string>
+
+    <!-- Measure -->
+    <string name="measure_title">Medición</string>
+    <string name="measure_mode_object">Objeto</string>
+    <string name="measure_mode_distance">Distancia</string>
+    <string name="measure_take_photo">Tomar foto</string>
+    <string name="measure_pick_photo">Galería</string>
+    <string name="measure_edit_ref">Referencia</string>
+    <string name="measure_edit_target">Objetivo</string>
+    <string name="measure_save_log">Guardar</string>
+    <string name="measure_ref_size">Tamaño real de referencia</string>
+    <string name="measure_custom">Otro</string>
+    <string name="measure_empty_title">Medición desde fotografía</string>
+    <string name="measure_empty_body">Carga o toma una foto que incluya un objeto de tamaño conocido (tarjeta, hoja A4 o moneda) en el mismo plano para calcular medidas o distancia a cámara.</string>
+    <string name="measure_tip_object">Arrastra los extremos verdes sobre la referencia y los cian sobre el objeto.</string>
+    <string name="measure_tip_distance">Arrastra los extremos verdes sobre el objeto de altura/ancho conocido.</string>
+    <string name="measure_result_object">Medida calculada</string>
+    <string name="measure_result_distance">Distancia estimada</string>
+    <string name="measure_focal_label">Equiv. focal 35mm</string>
+    <string name="measure_saved_snackbar">Medición guardada en Historial</string>
+    <string name="measure_save_dialog_title">Guardar medición</string>
+    <string name="measure_label_hint">Nombre o descripción (ej. Ancho puerta)</string>
+    <string name="measure_note_hint">Nota opcional (condiciones, ubicación...)</string>
+
+    <!-- History -->
+    <string name="history_title">Historial</string>
+    <string name="history_local_badge">Guardado en dispositivo</string>
+    <string name="history_search_hint">Buscar mediciones o notas...</string>
+    <string name="history_filter_all">Todas</string>
+    <string name="history_filter_object">Objeto</string>
+    <string name="history_filter_distance">Distancia</string>
+    <string name="history_empty_title">Sin mediciones guardadas</string>
+    <string name="history_empty_body">Cuando calcules una medida o distancia desde una foto, guárdala para consultarla aquí, añadir notas y exportarla.</string>
+    <string name="history_no_matches">Ninguna medición coincide con tu búsqueda.</string>
+    <string name="history_edit_note">Editar nota</string>
+    <string name="history_add_note">Agregar nota</string>
+    <string name="history_export_csv">Exportar CSV</string>
+    <string name="history_export_text">Compartir resumen</string>
+    <string name="history_export_save_csv">Guardar archivo CSV</string>
+    <string name="history_export_title">Exportar historial</string>
+    <string name="history_deleted">Medición eliminada</string>
+    <string name="history_export_saved">CSV guardado correctamente</string>
+    <string name="history_export_error">No se pudo exportar el archivo</string>
+    <string name="history_delete_confirm_title">¿Eliminar medición?</string>
+    <string name="history_delete_confirm_body">Esta acción borrará el registro y su nota del dispositivo.</string>
+</resources>

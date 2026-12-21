@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ToolsLog" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E1114</item>
+    </style>
+</resources>
