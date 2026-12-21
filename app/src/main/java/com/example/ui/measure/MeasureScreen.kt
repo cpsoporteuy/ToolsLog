@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,8 +33,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SquareFoot
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.ZoomOutMap
@@ -47,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,13 +62,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -82,11 +81,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.R
-import com.example.data.ExportUtils
 import com.example.data.MeasureMode
 import com.example.data.MeasurementRecord
 import com.example.ui.components.InstrumentCard
-import com.example.ui.components.StatusPill
 import com.example.ui.components.ToolsLogTopBar
 import com.example.utils.ImageUtils
 import kotlinx.coroutines.Dispatchers
@@ -98,32 +95,36 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private data class RefPreset(val label: String, val sizeMm: Double)
+private val RefBlue = Color(0xFF3B82F6)
+private val RefBlueDark = Color(0xFF1D4ED8)
+private val MeasureRed = Color(0xFFEF4444)
+private val MeasureRedDark = Color(0xFF991B1B)
 
-private val OBJECT_REF_PRESETS = listOf(
-    RefPreset("Tarjeta (85.6 mm)", 85.6),
-    RefPreset("Tarjeta ancho (54 mm)", 53.98),
-    RefPreset("Hoja A4 (210 mm)", 210.0),
-    RefPreset("Hoja A4 alto (297 mm)", 297.0),
-    RefPreset("Moneda 1€ (23.3 mm)", 23.25),
-    RefPreset("Quarter US (24.3 mm)", 24.26)
+private data class KnownRef(
+    val id: String,
+    val label: String,
+    val cm: Double
 )
 
-private val DISTANCE_REF_PRESETS = listOf(
-    RefPreset("Puerta (200 cm)", 2000.0),
-    RefPreset("Persona (170 cm)", 1700.0),
-    RefPreset("Hoja A4 (29.7 cm)", 297.0),
-    RefPreset("Tarjeta (8.56 cm)", 85.6),
-    RefPreset("Auto alto (150 cm)", 1500.0)
+private val QUICK_REFS = listOf(
+    KnownRef("bic", "Lapicera Bic", 14.8),
+    KnownRef("a4_long", "Hoja A4 (largo)", 29.7),
+    KnownRef("a4_short", "Hoja A4 (ancho)", 21.0)
 )
 
-private enum class ActiveHandle { REF_START, REF_END, TARGET_START, TARGET_END }
+private enum class MeasureStep {
+    CALIBRATE_REF,
+    DRAW_MEASURE
+}
 
-private enum class DisplayUnit(val code: String, val fromMm: Double) {
-    MM("mm", 1.0),
-    CM("cm", 0.1),
-    M("m", 0.001),
-    IN("in", 1.0 / 25.4)
+private enum class DragTarget {
+    REF_START,
+    REF_END,
+    REF_WHOLE,
+    MEAS_START,
+    MEAS_END,
+    MEAS_WHOLE,
+    MEAS_NEW
 }
 
 @Composable
@@ -137,30 +138,35 @@ fun MeasureScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val deviceFocal35mm = remember { ImageUtils.getDeviceFocalLength35mm(context) }
-
-    var mode by remember { mutableStateOf(MeasureMode.OBJECT) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
 
-    var refName by remember { mutableStateOf(OBJECT_REF_PRESETS.first().label) }
-    var refSizeMm by remember { mutableDoubleStateOf(OBJECT_REF_PRESETS.first().sizeMm) }
-    var focal35mm by remember { mutableDoubleStateOf(deviceFocal35mm) }
-    var displayUnit by remember { mutableStateOf(DisplayUnit.CM) }
+    var step by remember { mutableStateOf(MeasureStep.CALIBRATE_REF) }
+    var selectedRefId by remember { mutableStateOf(QUICK_REFS.first().id) }
+    var refLabel by remember { mutableStateOf(QUICK_REFS.first().label) }
+    var refCm by remember { mutableDoubleStateOf(QUICK_REFS.first().cm) }
+    var refCmInput by remember { mutableStateOf(formatCmNumber(QUICK_REFS.first().cm)) }
 
-    // Normalized image coordinates (0f..1f) so measurements stay exact under zoom/resize!
-    var refStart by remember { mutableStateOf(Offset(0.20f, 0.58f)) }
-    var refEnd by remember { mutableStateOf(Offset(0.50f, 0.58f)) }
-    var targetStart by remember { mutableStateOf(Offset(0.25f, 0.36f)) }
-    var targetEnd by remember { mutableStateOf(Offset(0.75f, 0.36f)) }
+    // Normalized image coordinates (0f..1f) so zoom & rotation stay mathematically exact
+    var refStart by remember { mutableStateOf(Offset(0.22f, 0.56f)) }
+    var refEnd by remember { mutableStateOf(Offset(0.68f, 0.56f)) }
+
+    var hasMeasureLine by remember { mutableStateOf(false) }
+    var measStart by remember { mutableStateOf(Offset(0.25f, 0.34f)) }
+    var measEnd by remember { mutableStateOf(Offset(0.75f, 0.34f)) }
 
     var viewZoom by remember { mutableFloatStateOf(1f) }
     var viewPan by remember { mutableStateOf(Offset.Zero) }
-    var draggingHandle by remember { mutableStateOf<ActiveHandle?>(null) }
+    var activeDrag by remember { mutableStateOf<DragTarget?>(null) }
 
-    var showCustomRefDialog by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
-    var showFocalDialog by remember { mutableStateOf(false) }
+
+    fun applyPreset(ref: KnownRef) {
+        selectedRefId = ref.id
+        refLabel = ref.label
+        refCm = ref.cm
+        refCmInput = formatCmNumber(ref.cm)
+    }
 
     fun loadUri(uri: Uri) {
         scope.launch {
@@ -169,12 +175,12 @@ fun MeasureScreen(
             }
             if (loaded != null) {
                 bitmap = loaded
+                step = MeasureStep.CALIBRATE_REF
+                hasMeasureLine = false
                 viewZoom = 1f
                 viewPan = Offset.Zero
-                refStart = Offset(0.22f, 0.60f)
-                refEnd = Offset(0.52f, 0.60f)
-                targetStart = Offset(0.24f, 0.36f)
-                targetEnd = Offset(0.76f, 0.36f)
+                refStart = Offset(0.22f, 0.56f)
+                refEnd = Offset(0.68f, 0.56f)
             } else {
                 onShowMessage("No se pudo cargar la imagen")
             }
@@ -183,17 +189,13 @@ fun MeasureScreen(
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) loadUri(uri)
-    }
+    ) { uri -> if (uri != null) loadUri(uri) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
         val uri = pendingCaptureUri
-        if (success && uri != null) {
-            loadUri(uri)
-        }
+        if (success && uri != null) loadUri(uri)
     }
 
     fun launchCameraCapture() {
@@ -215,50 +217,33 @@ fun MeasureScreen(
         else onShowMessage("Permiso de cámara necesario para tomar foto")
     }
 
-    // Calculate live metric in millimeters directly in original image pixel space
-    val imageWidthPx = bitmap?.width?.toDouble() ?: 0.0
-    val imageHeightPx = bitmap?.height?.toDouble() ?: 0.0
-    val refPx = if (imageWidthPx > 0 && imageHeightPx > 0) {
-        hypot(
-            (refEnd.x - refStart.x) * imageWidthPx,
-            (refEnd.y - refStart.y) * imageHeightPx
-        )
+    val imageW = bitmap?.width?.toDouble() ?: 0.0
+    val imageH = bitmap?.height?.toDouble() ?: 0.0
+    val refPx = if (imageW > 0 && imageH > 0) {
+        hypot((refEnd.x - refStart.x) * imageW, (refEnd.y - refStart.y) * imageH)
     } else 0.0
-    val targetPx = if (imageWidthPx > 0 && imageHeightPx > 0) {
-        hypot(
-            (targetEnd.x - targetStart.x) * imageWidthPx,
-            (targetEnd.y - targetStart.y) * imageHeightPx
-        )
+    val measPx = if (hasMeasureLine && imageW > 0 && imageH > 0) {
+        hypot((measEnd.x - measStart.x) * imageW, (measEnd.y - measStart.y) * imageH)
     } else 0.0
 
-    val calculatedMm: Double? = when (mode) {
-        MeasureMode.OBJECT -> {
-            if (refPx > 1.0 && refSizeMm > 0.0) (targetPx / refPx) * refSizeMm else null
-        }
-        MeasureMode.DISTANCE -> {
-            // Pinhole camera model: d = (realSize * f_px) / objectSpanPx
-            // where f_px = (focal35mm / 43.2666mm) * imageDiagonalPx
-            if (refPx > 1.0 && refSizeMm > 0.0 && imageWidthPx > 0 && imageHeightPx > 0) {
-                val diagPx = hypot(imageWidthPx, imageHeightPx)
-                val focalPx = (focal35mm / 43.2666) * diagPx
-                (refSizeMm * focalPx) / refPx
-            } else null
-        }
-    }
+    val measuredCm: Double? = if (hasMeasureLine && refPx > 1.0 && measPx > 1.0 && refCm > 0.0) {
+        (measPx / refPx) * refCm
+    } else null
 
-    val displayValue = calculatedMm?.let { it * displayUnit.fromMm }
     val primaryColor = MaterialTheme.colorScheme.primary
-    val refColor = MaterialTheme.colorScheme.tertiary // Emerald green
-    val targetColor = MaterialTheme.colorScheme.secondary // Ice cyan
 
     Column(modifier = modifier.fillMaxSize()) {
         ToolsLogTopBar(
             toolTitle = stringResource(R.string.measure_title),
-            toolSubtitle = if (mode == MeasureMode.OBJECT) "Calibración por referencia" else "Distancia estimada a cámara",
+            toolSubtitle = when {
+                bitmap == null -> "Referencia con foto"
+                step == MeasureStep.CALIBRATE_REF -> "Paso 1 · Ajusta la línea azul"
+                else -> "Paso 2 · Traza la línea roja"
+            },
             historyCount = historyCount,
             onOpenHistory = onOpenHistory,
             trailingAction = {
-                if (bitmap != null) {
+                if (bitmap != null && viewZoom > 1.02f) {
                     IconButton(
                         onClick = {
                             viewZoom = 1f
@@ -276,54 +261,8 @@ fun MeasureScreen(
             }
         )
 
-        // Mode switcher (Objeto | Distancia) + Result header when photo loaded
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MeasureMode.entries.forEach { m ->
-                val selected = mode == m
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surface
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) primaryColor else MaterialTheme.colorScheme.outlineVariant,
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        .testTag("measure_mode_${m.name.lowercase()}")
-                        .clickable {
-                            mode = m
-                            val presets = if (m == MeasureMode.OBJECT) OBJECT_REF_PRESETS else DISTANCE_REF_PRESETS
-                            refName = presets.first().label
-                            refSizeMm = presets.first().sizeMm
-                            displayUnit = if (m == MeasureMode.DISTANCE) DisplayUnit.M else DisplayUnit.CM
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (m == MeasureMode.OBJECT) stringResource(R.string.measure_mode_object)
-                        else stringResource(R.string.measure_mode_distance),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
         if (bitmap == null) {
-            // Empty / onboarding state
+            // Simple, visual 2-step onboarding state
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -334,34 +273,67 @@ fun MeasureScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(84.dp)
+                        .size(80.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .border(2.dp, primaryColor.copy(alpha = 0.5f), CircleShape),
+                        .background(RefBlue.copy(alpha = 0.16f))
+                        .border(2.dp, RefBlue.copy(alpha = 0.65f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SquareFoot,
                         contentDescription = null,
-                        tint = primaryColor,
-                        modifier = Modifier.size(40.dp)
+                        tint = RefBlue,
+                        modifier = Modifier.size(38.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
                 Text(
-                    text = stringResource(R.string.measure_empty_title),
+                    text = "Medir con una foto",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = stringResource(R.string.measure_empty_body),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(26.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                InstrumentCard(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        StepGuideRow(
+                            number = "1",
+                            accent = RefBlue,
+                            title = "Ajusta la línea azul",
+                            desc = "Elige Lapicera Bic (14.8 cm), Hoja A4 o escribe los cm de tu objeto conocido."
+                        )
+                        StepGuideRow(
+                            number = "2",
+                            accent = MeasureRed,
+                            title = "Toca Medir y traza en rojo",
+                            desc = "Dibuja la línea roja sobre el otro elemento para ver su medida estimada en cm."
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(primaryColor.copy(alpha = 0.12f))
+                                .border(1.dp, primaryColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Consejo: coloca el objeto conocido junto a lo que quieres medir (en el mismo plano) para obtener mayor exactitud.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -384,7 +356,7 @@ fun MeasureScreen(
                     ) {
                         Icon(Icons.Rounded.CameraAlt, null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.measure_take_photo), maxLines = 1)
+                        Text("Tomar foto", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = {
@@ -397,7 +369,7 @@ fun MeasureScreen(
                     ) {
                         Icon(Icons.Rounded.PhotoLibrary, null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.measure_pick_photo), maxLines = 1)
+                        Text("Galería", maxLines = 1)
                     }
                 }
             }
@@ -405,10 +377,11 @@ fun MeasureScreen(
             val loadedBitmap = bitmap!!
             val density = LocalDensity.current
 
-            // Measurement readout banner
+            // Compact live status / measurement result strip
             InstrumentCard(
                 modifier = Modifier.padding(horizontal = 16.dp),
-                borderColor = if (mode == MeasureMode.OBJECT) targetColor.copy(alpha = 0.5f) else refColor.copy(alpha = 0.5f)
+                borderColor = if (step == MeasureStep.DRAW_MEASURE) MeasureRed.copy(alpha = 0.6f)
+                else RefBlue.copy(alpha = 0.6f)
             ) {
                 Row(
                     modifier = Modifier
@@ -417,51 +390,84 @@ fun MeasureScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
-                        Text(
-                            text = if (mode == MeasureMode.OBJECT) stringResource(R.string.measure_result_object)
-                            else stringResource(R.string.measure_result_distance),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = displayValue?.let { ExportUtils.formatMeasurementValue(it, displayUnit.code) } ?: "—",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = if (mode == MeasureMode.OBJECT) targetColor else refColor,
-                            modifier = Modifier.testTag("measure_result_text")
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        DisplayUnit.entries.forEach { u ->
-                            val sel = displayUnit == u
+                    if (step == MeasureStep.CALIBRATE_REF) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (sel) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-                                    .border(
-                                        1.dp,
-                                        if (sel) primaryColor else MaterialTheme.colorScheme.outlineVariant,
-                                        RoundedCornerShape(10.dp)
-                                    )
-                                    .clickable { displayUnit = u },
-                                contentAlignment = Alignment.Center
-                            ) {
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(RefBlue)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
                                 Text(
-                                    text = u.code,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (sel) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "1. Ajusta la línea azul a tu referencia",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Arrastra los extremos o el centro de la línea",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${formatCmNumber(refCm)} cm",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = RefBlue,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(MeasureRed)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = if (hasMeasureLine) "Medida estimada (línea roja)"
+                                    else "2. Dibuja una línea roja",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = measuredCm?.let { "${formatCmNumber(it)} cm" }
+                                        ?: "Desliza tu dedo sobre el objeto",
+                                    style = if (measuredCm != null) MaterialTheme.typography.headlineMedium
+                                    else MaterialTheme.typography.titleMedium,
+                                    color = if (measuredCm != null) MeasureRed else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.testTag("measure_result_text")
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Ref: ${formatCmNumber(refCm)} cm",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RefBlue,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(RefBlue.copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Interactive zoomable measurement canvas with 3x precision corner loupe
+            // Interactive Photo Canvas
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -469,7 +475,12 @@ fun MeasureScreen(
                     .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(Color(0xFF07090B))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                    .border(
+                        width = 1.5.dp,
+                        color = if (step == MeasureStep.DRAW_MEASURE) MeasureRed.copy(alpha = 0.45f)
+                        else RefBlue.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(20.dp)
+                    )
             ) {
                 val boxW = constraints.maxWidth.toFloat()
                 val boxH = constraints.maxHeight.toFloat()
@@ -499,52 +510,83 @@ fun MeasureScreen(
                     )
                 }
 
-                fun screenDeltaToNorm(delta: Offset): Offset {
+                fun screenToNorm(s: Offset): Offset {
+                    val cx = boxW / 2f
+                    val cy = boxH / 2f
+                    val imgX = cx + (s.x - cx - viewPan.x) / viewZoom
+                    val imgY = cy + (s.y - cy - viewPan.y) / viewZoom
                     return Offset(
-                        x = delta.x / (baseW * viewZoom),
-                        y = delta.y / (baseH * viewZoom)
+                        x = ((imgX - baseLeft) / baseW).coerceIn(0f, 1f),
+                        y = ((imgY - baseTop) / baseH).coerceIn(0f, 1f)
                     )
                 }
 
-                val touchRadiusPx = with(density) { 28.dp.toPx() }
+                fun screenDeltaToNorm(delta: Offset): Offset = Offset(
+                    x = delta.x / (baseW * viewZoom),
+                    y = delta.y / (baseH * viewZoom)
+                )
+
+                val endpointHitPx = with(density) { 28.dp.toPx() }
+                val segmentHitPx = with(density) { 20.dp.toPx() }
 
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(boxW, boxH, mode, viewZoom, viewPan) {
+                        .testTag("measure_canvas")
+                        .pointerInput(boxW, boxH, step, hasMeasureLine, viewZoom, viewPan) {
                             detectDragGestures(
-                                onDragStart = { startPos ->
-                                    val candidates = buildList {
-                                        add(ActiveHandle.REF_START to normToScreen(refStart))
-                                        add(ActiveHandle.REF_END to normToScreen(refEnd))
-                                        if (mode == MeasureMode.OBJECT) {
-                                            add(ActiveHandle.TARGET_START to normToScreen(targetStart))
-                                            add(ActiveHandle.TARGET_END to normToScreen(targetEnd))
+                                onDragStart = { start ->
+                                    val rS = normToScreen(refStart)
+                                    val rE = normToScreen(refEnd)
+                                    val mS = normToScreen(measStart)
+                                    val mE = normToScreen(measEnd)
+
+                                    activeDrag = when (step) {
+                                        MeasureStep.CALIBRATE_REF -> when {
+                                            dist(start, rS) <= endpointHitPx -> DragTarget.REF_START
+                                            dist(start, rE) <= endpointHitPx -> DragTarget.REF_END
+                                            distToSegment(start, rS, rE) <= segmentHitPx -> DragTarget.REF_WHOLE
+                                            else -> null
+                                        }
+                                        MeasureStep.DRAW_MEASURE -> when {
+                                            hasMeasureLine && dist(start, mS) <= endpointHitPx -> DragTarget.MEAS_START
+                                            hasMeasureLine && dist(start, mE) <= endpointHitPx -> DragTarget.MEAS_END
+                                            hasMeasureLine && distToSegment(start, mS, mE) <= segmentHitPx -> DragTarget.MEAS_WHOLE
+                                            else -> {
+                                                val normP = screenToNorm(start)
+                                                measStart = normP
+                                                measEnd = normP
+                                                hasMeasureLine = true
+                                                DragTarget.MEAS_NEW
+                                            }
                                         }
                                     }
-                                    val nearest = candidates.minByOrNull { (_, pt) ->
-                                        hypot(pt.x - startPos.x, pt.y - startPos.y)
-                                    }
-                                    draggingHandle = if (nearest != null &&
-                                        hypot(nearest.second.x - startPos.x, nearest.second.y - startPos.y) <= touchRadiusPx
-                                    ) {
-                                        nearest.first
-                                    } else {
-                                        null
-                                    }
                                 },
-                                onDragEnd = { draggingHandle = null },
-                                onDragCancel = { draggingHandle = null },
+                                onDragEnd = { activeDrag = null },
+                                onDragCancel = { activeDrag = null },
                                 onDrag = { change, dragAmount ->
-                                    val handle = draggingHandle
-                                    if (handle != null) {
+                                    val target = activeDrag
+                                    if (target != null) {
                                         change.consume()
                                         val dn = screenDeltaToNorm(dragAmount)
-                                        when (handle) {
-                                            ActiveHandle.REF_START -> refStart = Offset((refStart.x + dn.x).coerceIn(0f, 1f), (refStart.y + dn.y).coerceIn(0f, 1f))
-                                            ActiveHandle.REF_END -> refEnd = Offset((refEnd.x + dn.x).coerceIn(0f, 1f), (refEnd.y + dn.y).coerceIn(0f, 1f))
-                                            ActiveHandle.TARGET_START -> targetStart = Offset((targetStart.x + dn.x).coerceIn(0f, 1f), (targetStart.y + dn.y).coerceIn(0f, 1f))
-                                            ActiveHandle.TARGET_END -> targetEnd = Offset((targetEnd.x + dn.x).coerceIn(0f, 1f), (targetEnd.y + dn.y).coerceIn(0f, 1f))
+                                        when (target) {
+                                            DragTarget.REF_START -> refStart = clampNorm(refStart + dn)
+                                            DragTarget.REF_END -> refEnd = clampNorm(refEnd + dn)
+                                            DragTarget.REF_WHOLE -> {
+                                                val shifted = shiftSegment(refStart, refEnd, dn)
+                                                refStart = shifted.first
+                                                refEnd = shifted.second
+                                            }
+                                            DragTarget.MEAS_START -> measStart = clampNorm(measStart + dn)
+                                            DragTarget.MEAS_END -> measEnd = clampNorm(measEnd + dn)
+                                            DragTarget.MEAS_WHOLE -> {
+                                                val shifted = shiftSegment(measStart, measEnd, dn)
+                                                measStart = shifted.first
+                                                measEnd = shifted.second
+                                            }
+                                            DragTarget.MEAS_NEW -> {
+                                                measEnd = screenToNorm(change.position)
+                                            }
                                         }
                                     } else if (viewZoom > 1f) {
                                         change.consume()
@@ -560,7 +602,7 @@ fun MeasureScreen(
                         }
                         .pointerInput(Unit) {
                             detectTransformGestures { _, pan, zoom, _ ->
-                                if (zoom != 1f && draggingHandle == null) {
+                                if (zoom != 1f && activeDrag == null) {
                                     val newZoom = (viewZoom * zoom).coerceIn(1f, 6f)
                                     viewZoom = newZoom
                                     if (newZoom <= 1.02f) {
@@ -577,7 +619,6 @@ fun MeasureScreen(
                             }
                         }
                 ) {
-                    // Draw photo transformed with current zoom & pan
                     val topLeft = normToScreen(Offset.Zero)
                     val bottomRight = normToScreen(Offset(1f, 1f))
                     drawImage(
@@ -589,96 +630,100 @@ fun MeasureScreen(
                         )
                     )
 
-                    val refS = normToScreen(refStart)
-                    val refE = normToScreen(refEnd)
-                    // Draw reference calibration line (emerald green)
+                    // Draw BLUE reference line
+                    val rS = normToScreen(refStart)
+                    val rE = normToScreen(refEnd)
+                    val isRefActive = step == MeasureStep.CALIBRATE_REF
                     drawLine(
-                        color = Color.Black.copy(alpha = 0.55f),
-                        start = refS,
-                        end = refE,
-                        strokeWidth = 6.dp.toPx(),
+                        color = Color.Black.copy(alpha = 0.5f),
+                        start = rS,
+                        end = rE,
+                        strokeWidth = if (isRefActive) 7.dp.toPx() else 5.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                     drawLine(
-                        color = refColor,
-                        start = refS,
-                        end = refE,
-                        strokeWidth = 3.dp.toPx(),
+                        color = if (isRefActive) RefBlue else RefBlue.copy(alpha = 0.85f),
+                        start = rS,
+                        end = rE,
+                        strokeWidth = if (isRefActive) 3.5.dp.toPx() else 2.5.dp.toPx(),
                         cap = StrokeCap.Round
                     )
-                    drawHandle(refS, refColor, "R1", draggingHandle == ActiveHandle.REF_START)
-                    drawHandle(refE, refColor, "R2", draggingHandle == ActiveHandle.REF_END)
+                    drawEndpointHandle(
+                        center = rS,
+                        color = RefBlue,
+                        radiusDp = if (isRefActive) 13f else 8f,
+                        active = activeDrag == DragTarget.REF_START
+                    )
+                    drawEndpointHandle(
+                        center = rE,
+                        color = RefBlue,
+                        radiusDp = if (isRefActive) 13f else 8f,
+                        active = activeDrag == DragTarget.REF_END
+                    )
+                    drawPillLabel(
+                        mid = Offset((rS.x + rE.x) / 2f, (rS.y + rE.y) / 2f - 20.dp.toPx()),
+                        text = "REF ${formatCmNumber(refCm)} cm",
+                        bgColor = RefBlueDark
+                    )
 
-                    // Draw target measurement line in Object mode (ice cyan)
-                    if (mode == MeasureMode.OBJECT) {
-                        val tS = normToScreen(targetStart)
-                        val tE = normToScreen(targetEnd)
+                    // Draw RED measurement line
+                    if (hasMeasureLine) {
+                        val mS = normToScreen(measStart)
+                        val mE = normToScreen(measEnd)
                         drawLine(
                             color = Color.Black.copy(alpha = 0.55f),
-                            start = tS,
-                            end = tE,
-                            strokeWidth = 6.dp.toPx(),
+                            start = mS,
+                            end = mE,
+                            strokeWidth = 7.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                         drawLine(
-                            color = targetColor,
-                            start = tS,
-                            end = tE,
-                            strokeWidth = 3.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 8f))
+                            color = MeasureRed,
+                            start = mS,
+                            end = mE,
+                            strokeWidth = 3.5.dp.toPx(),
+                            cap = StrokeCap.Round
                         )
-                        drawHandle(tS, targetColor, "M1", draggingHandle == ActiveHandle.TARGET_START)
-                        drawHandle(tE, targetColor, "M2", draggingHandle == ActiveHandle.TARGET_END)
-
-                        // Floating inline label at midpoint
-                        displayValue?.let { valNum ->
-                            val mid = Offset((tS.x + tE.x) / 2f, (tS.y + tE.y) / 2f - 18.dp.toPx())
-                            val text = ExportUtils.formatMeasurementValue(valNum, displayUnit.code)
-                            val paint = android.graphics.Paint().apply {
-                                color = android.graphics.Color.WHITE
-                                textSize = 14.dp.toPx()
-                                isFakeBoldText = true
-                                isAntiAlias = true
-                                textAlign = android.graphics.Paint.Align.CENTER
-                            }
-                            val bgPaint = android.graphics.Paint().apply {
-                                color = android.graphics.Color.argb(215, 8, 45, 66)
-                                isAntiAlias = true
-                            }
-                            val tw = paint.measureText(text)
-                            drawContext.canvas.nativeCanvas.drawRoundRect(
-                                mid.x - tw / 2f - 14f,
-                                mid.y - 28f,
-                                mid.x + tw / 2f + 14f,
-                                mid.y + 12f,
-                                12f,
-                                12f,
-                                bgPaint
+                        drawEndpointHandle(
+                            center = mS,
+                            color = MeasureRed,
+                            radiusDp = 13f,
+                            active = activeDrag == DragTarget.MEAS_START
+                        )
+                        drawEndpointHandle(
+                            center = mE,
+                            color = MeasureRed,
+                            radiusDp = 13f,
+                            active = activeDrag == DragTarget.MEAS_END || activeDrag == DragTarget.MEAS_NEW
+                        )
+                        measuredCm?.let { cm ->
+                            drawPillLabel(
+                                mid = Offset((mS.x + mE.x) / 2f, (mS.y + mE.y) / 2f - 22.dp.toPx()),
+                                text = "${formatCmNumber(cm)} cm",
+                                bgColor = MeasureRedDark
                             )
-                            drawContext.canvas.nativeCanvas.drawText(text, mid.x, mid.y, paint)
                         }
                     }
 
-                    // 3x Precision Magnifier Loupe in top-right corner when dragging any handle
-                    draggingHandle?.let { handle ->
-                        val normPt = when (handle) {
-                            ActiveHandle.REF_START -> refStart
-                            ActiveHandle.REF_END -> refEnd
-                            ActiveHandle.TARGET_START -> targetStart
-                            ActiveHandle.TARGET_END -> targetEnd
-                        }
+                    // 3x corner magnifying loupe when adjusting any endpoint
+                    val loupePoint: Pair<Offset, Color>? = when (activeDrag) {
+                        DragTarget.REF_START -> refStart to RefBlue
+                        DragTarget.REF_END -> refEnd to RefBlue
+                        DragTarget.MEAS_START -> measStart to MeasureRed
+                        DragTarget.MEAS_END, DragTarget.MEAS_NEW -> measEnd to MeasureRed
+                        else -> null
+                    }
+                    loupePoint?.let { (normPt, accent) ->
                         val loupeRadius = 46.dp.toPx()
                         val loupeCenter = Offset(size.width - loupeRadius - 12.dp.toPx(), loupeRadius + 12.dp.toPx())
                         val srcSize = (min(loadedBitmap.width, loadedBitmap.height) * 0.16f).roundToInt().coerceAtLeast(32)
-                        val srcCenterX = (normPt.x * loadedBitmap.width).roundToInt()
-                        val srcCenterY = (normPt.y * loadedBitmap.height).roundToInt()
-                        val srcLeft = (srcCenterX - srcSize / 2).coerceIn(0, (loadedBitmap.width - srcSize).coerceAtLeast(0))
-                        val srcTop = (srcCenterY - srcSize / 2).coerceIn(0, (loadedBitmap.height - srcSize).coerceAtLeast(0))
+                        val srcLeft = ((normPt.x * loadedBitmap.width).roundToInt() - srcSize / 2)
+                            .coerceIn(0, (loadedBitmap.width - srcSize).coerceAtLeast(0))
+                        val srcTop = ((normPt.y * loadedBitmap.height).roundToInt() - srcSize / 2)
+                            .coerceIn(0, (loadedBitmap.height - srcSize).coerceAtLeast(0))
                         val actualW = min(srcSize, loadedBitmap.width - srcLeft).coerceAtLeast(1)
                         val actualH = min(srcSize, loadedBitmap.height - srcTop).coerceAtLeast(1)
 
-                        val accent = if (handle == ActiveHandle.REF_START || handle == ActiveHandle.REF_END) refColor else targetColor
                         drawCircle(color = Color(0xFF0E1114), radius = loupeRadius + 3.dp.toPx(), center = loupeCenter)
                         drawImage(
                             image = loadedBitmap.asImageBitmap(),
@@ -692,103 +737,169 @@ fun MeasureScreen(
                         drawLine(accent, Offset(loupeCenter.x, loupeCenter.y - 10.dp.toPx()), Offset(loupeCenter.x, loupeCenter.y + 10.dp.toPx()), 1.8.dp.toPx())
                     }
                 }
-
-                StatusPill(
-                    text = if (mode == MeasureMode.OBJECT) "Verde: ref · Cian: objetivo" else "Verde: obj. conocido",
-                    accentColor = primaryColor,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp),
-                    leadingDot = false
-                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Controls deck
+            // Clean step-specific control deck
             InstrumentCard(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 10.dp)
             ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Preset chips
-                    val presets = if (mode == MeasureMode.OBJECT) OBJECT_REF_PRESETS else DISTANCE_REF_PRESETS
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        presets.forEach { preset ->
-                            val selected = refName == preset.label
-                            Box(
-                                modifier = Modifier
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-                                    .border(
-                                        1.dp,
-                                        if (selected) refColor else MaterialTheme.colorScheme.outlineVariant,
-                                        RoundedCornerShape(10.dp)
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (step == MeasureStep.CALIBRATE_REF) {
+                        // Quick preset chips: Lapicera Bic / Hoja A4
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            QUICK_REFS.forEach { ref ->
+                                val selected = selectedRefId == ref.id
+                                Box(
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (selected) RefBlue.copy(alpha = 0.22f)
+                                            else MaterialTheme.colorScheme.surfaceContainer
+                                        )
+                                        .border(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) RefBlue else MaterialTheme.colorScheme.outlineVariant,
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
+                                        .testTag("measure_preset_${ref.id}")
+                                        .clickable { applyPreset(ref) }
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${ref.label} (${formatCmNumber(ref.cm)} cm)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) RefBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
                                     )
-                                    .clickable {
-                                        refName = preset.label
-                                        refSizeMm = preset.sizeMm
-                                    }
-                                    .padding(horizontal = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = preset.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) refColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
+                                }
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
-                                .clickable { showCustomRefDialog = true }
-                                .padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center
+
+                        // Direct cm input + main "Medir" button
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = stringResource(R.string.measure_custom),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = primaryColor
-                            )
-                        }
-                        if (mode == MeasureMode.DISTANCE) {
-                            Box(
+                            OutlinedTextField(
+                                value = refCmInput,
+                                onValueChange = { raw ->
+                                    refCmInput = raw
+                                    val parsed = raw.replace(',', '.').toDoubleOrNull()
+                                    if (parsed != null && parsed > 0.0) {
+                                        refCm = parsed
+                                        val matching = QUICK_REFS.firstOrNull { kotlin.math.abs(it.cm - parsed) < 0.01 }
+                                        if (matching != null) {
+                                            selectedRefId = matching.id
+                                            refLabel = matching.label
+                                        } else {
+                                            selectedRefId = "custom"
+                                            refLabel = "Referencia (${formatCmNumber(parsed)} cm)"
+                                        }
+                                    }
+                                },
+                                label = { Text("Ref. en cm") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = RefBlue,
+                                    focusedLabelColor = RefBlue
+                                ),
                                 modifier = Modifier
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .border(1.dp, primaryColor.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                    .clickable { showFocalDialog = true }
-                                    .padding(horizontal = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = String.format(Locale.US, "Focal %.0fmm", focal35mm),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = primaryColor
+                                    .weight(0.9f)
+                                    .testTag("measure_ref_cm_input")
+                            )
+
+                            Button(
+                                onClick = {
+                                    if (refCm <= 0.0 || refPx <= 1.0) {
+                                        onShowMessage("Ingresa una medida válida en cm")
+                                    } else {
+                                        step = MeasureStep.DRAW_MEASURE
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .height(54.dp)
+                                    .testTag("measure_start_red_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MeasureRed,
+                                    contentColor = Color.White
                                 )
+                            ) {
+                                Icon(Icons.Rounded.Straighten, null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Medir", style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                    } else {
+                        // Step 2 buttons: Adjust blue reference, clear/new red line, Save
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { step = MeasureStep.CALIBRATE_REF },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("measure_edit_ref_button")
+                            ) {
+                                Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(18.dp), tint = RefBlue)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Ref. azul", maxLines = 1, color = RefBlue)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    hasMeasureLine = false
+                                    onShowMessage("Desliza en la foto para trazar la línea roja")
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("measure_new_line_button")
+                            ) {
+                                Icon(Icons.Rounded.Straighten, null, modifier = Modifier.size(18.dp), tint = MeasureRed)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Medir", maxLines = 1, color = MeasureRed)
+                            }
+                            Button(
+                                onClick = { showSaveDialog = true },
+                                enabled = measuredCm != null && measuredCm > 0.0,
+                                modifier = Modifier
+                                    .weight(1.05f)
+                                    .height(48.dp)
+                                    .testTag("measure_save_button"),
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
+                            ) {
+                                Icon(Icons.Rounded.BookmarkAdd, null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Guardar", maxLines = 1)
                             }
                         }
                     }
 
-                    // Bottom action buttons: New Photo + Save to History
+                    // Compact photo switch row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        TextButton(
                             onClick = {
                                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
@@ -797,10 +908,10 @@ fun MeasureScreen(
                                 .height(48.dp)
                         ) {
                             Icon(Icons.Rounded.PhotoLibrary, null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Foto", maxLines = 1)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cambiar foto", maxLines = 1)
                         }
-                        OutlinedButton(
+                        TextButton(
                             onClick = {
                                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                                     PackageManager.PERMISSION_GRANTED
@@ -815,21 +926,8 @@ fun MeasureScreen(
                                 .height(48.dp)
                         ) {
                             Icon(Icons.Rounded.CameraAlt, null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Cámara", maxLines = 1)
-                        }
-                        Button(
-                            onClick = { showSaveDialog = true },
-                            enabled = displayValue != null && displayValue > 0.0,
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .height(48.dp)
-                                .testTag("measure_save_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
-                        ) {
-                            Icon(Icons.Rounded.BookmarkAdd, null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.measure_save_log), maxLines = 1)
+                            Text("Nueva con cámara", maxLines = 1)
                         }
                     }
                 }
@@ -837,98 +935,8 @@ fun MeasureScreen(
         }
     }
 
-    if (showCustomRefDialog) {
-        var customName by remember { mutableStateOf("Referencia") }
-        var customMm by remember { mutableStateOf(String.format(Locale.US, "%.1f", refSizeMm)) }
-        AlertDialog(
-            onDismissRequest = { showCustomRefDialog = false },
-            title = { Text(stringResource(R.string.measure_ref_size)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = customName,
-                        onValueChange = { customName = it },
-                        label = { Text("Nombre") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = customMm,
-                        onValueChange = { customMm = it },
-                        label = { Text("Tamaño real en milímetros (mm)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val parsed = customMm.replace(',', '.').toDoubleOrNull()
-                        if (parsed != null && parsed > 0.0) {
-                            refSizeMm = parsed
-                            refName = "${customName.trim().ifBlank { "Personalizado" }} (${String.format(Locale.US, "%.1f", parsed)} mm)"
-                            showCustomRefDialog = false
-                        }
-                    }
-                ) {
-                    Text("Aplicar")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomRefDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    if (showFocalDialog) {
-        var focalInput by remember { mutableStateOf(String.format(Locale.US, "%.1f", focal35mm)) }
-        AlertDialog(
-            onDismissRequest = { showFocalDialog = false },
-            title = { Text(stringResource(R.string.measure_focal_label)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Ajusta la distancia focal equivalente a 35mm de la cámara utilizada (por defecto detectada automáticamente del dispositivo).",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = focalInput,
-                        onValueChange = { focalInput = it },
-                        label = { Text("Focal equiv. 35mm (mm)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val parsed = focalInput.replace(',', '.').toDoubleOrNull()
-                        if (parsed != null && parsed in 12.0..200.0) {
-                            focal35mm = parsed
-                            showFocalDialog = false
-                        }
-                    }
-                ) { Text("Aplicar") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showFocalDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    if (showSaveDialog && displayValue != null) {
-        var labelInput by remember {
-            mutableStateOf(if (mode == MeasureMode.DISTANCE) "Distancia estimada" else "Medida de objeto")
-        }
+    if (showSaveDialog && measuredCm != null) {
+        var labelInput by remember { mutableStateOf("Medida estimada") }
         var noteInput by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
@@ -936,14 +944,15 @@ fun MeasureScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = ExportUtils.formatMeasurementValue(displayValue, displayUnit.code),
+                        text = "${formatCmNumber(measuredCm)} cm",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = primaryColor
+                        color = MeasureRed,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Referencia: $refName",
+                        text = "Referencia: $refLabel (${formatCmNumber(refCm)} cm)",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = RefBlue
                     )
                     OutlinedTextField(
                         value = labelInput,
@@ -967,12 +976,12 @@ fun MeasureScreen(
                         onSaveMeasurement(
                             MeasurementRecord(
                                 label = labelInput.trim().ifBlank { "Medición" },
-                                mode = mode.name,
-                                value = displayValue,
-                                unit = displayUnit.code,
-                                referenceName = refName,
-                                referenceRealSizeMm = refSizeMm,
-                                focalLength35mm = if (mode == MeasureMode.DISTANCE) focal35mm else null,
+                                mode = MeasureMode.OBJECT.name,
+                                value = measuredCm,
+                                unit = "cm",
+                                referenceName = refLabel,
+                                referenceRealSizeMm = refCm * 10.0,
+                                focalLength35mm = null,
                                 note = noteInput.trim()
                             )
                         )
@@ -993,23 +1002,126 @@ fun MeasureScreen(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHandle(
+@Composable
+private fun StepGuideRow(
+    number: String,
+    accent: Color,
+    title: String,
+    desc: String
+) {
+    Row(verticalAlignment = Alignment.Top) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(accent),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = number,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun formatCmNumber(value: Double): String {
+    return if (kotlin.math.abs(value - value.roundToInt()) < 0.05) {
+        String.format(Locale.US, "%.1f", value)
+    } else {
+        String.format(Locale.US, "%.1f", value)
+    }
+}
+
+private fun dist(a: Offset, b: Offset): Float = hypot(a.x - b.x, a.y - b.y)
+
+private fun distToSegment(p: Offset, a: Offset, b: Offset): Float {
+    val abx = b.x - a.x
+    val aby = b.y - a.y
+    val lenSq = abx * abx + aby * aby
+    if (lenSq < 1e-4f) return dist(p, a)
+    val t = (((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq).coerceIn(0f, 1f)
+    val proj = Offset(a.x + t * abx, a.y + t * aby)
+    return dist(p, proj)
+}
+
+private fun clampNorm(p: Offset): Offset = Offset(p.x.coerceIn(0f, 1f), p.y.coerceIn(0f, 1f))
+
+private fun shiftSegment(a: Offset, b: Offset, delta: Offset): Pair<Offset, Offset> {
+    var dx = delta.x
+    var dy = delta.y
+    val minX = min(a.x, b.x)
+    val maxX = maxOf(a.x, b.x)
+    val minY = min(a.y, b.y)
+    val maxY = maxOf(a.y, b.y)
+    if (minX + dx < 0f) dx = -minX
+    if (maxX + dx > 1f) dx = 1f - maxX
+    if (minY + dy < 0f) dy = -minY
+    if (maxY + dy > 1f) dy = 1f - maxY
+    return Offset(a.x + dx, a.y + dy) to Offset(b.x + dx, b.y + dy)
+}
+
+private fun DrawScope.drawEndpointHandle(
     center: Offset,
     color: Color,
-    tag: String,
+    radiusDp: Float,
     active: Boolean
 ) {
-    val outer = if (active) 19.dp.toPx() else 14.dp.toPx()
-    drawCircle(color = color.copy(alpha = if (active) 0.35f else 0.2f), radius = outer + 6.dp.toPx(), center = center)
-    drawCircle(color = Color(0xFF0E1114), radius = outer, center = center)
-    drawCircle(color = color, radius = outer, center = center, style = Stroke(2.5.dp.toPx()))
-    drawCircle(color = color, radius = 3.5.dp.toPx(), center = center)
+    val r = (if (active) radiusDp + 4f else radiusDp).dp.toPx()
+    drawCircle(color = color.copy(alpha = if (active) 0.38f else 0.22f), radius = r + 6.dp.toPx(), center = center)
+    drawCircle(color = Color(0xFF0E1114), radius = r, center = center)
+    drawCircle(color = color, radius = r, center = center, style = Stroke(2.5.dp.toPx()))
+    drawCircle(color = Color.White, radius = (r * 0.28f), center = center)
+}
+
+private fun DrawScope.drawPillLabel(
+    mid: Offset,
+    text: String,
+    bgColor: Color
+) {
     val paint = android.graphics.Paint().apply {
-        this.color = android.graphics.Color.WHITE
-        textSize = 10.dp.toPx()
+        color = android.graphics.Color.WHITE
+        textSize = 13.dp.toPx()
         isFakeBoldText = true
         isAntiAlias = true
         textAlign = android.graphics.Paint.Align.CENTER
     }
-    drawContext.canvas.nativeCanvas.drawText(tag, center.x, center.y - outer - 6.dp.toPx(), paint)
+    val bgPaint = android.graphics.Paint().apply {
+        color = android.graphics.Color.argb(
+            230,
+            (bgColor.red * 255).roundToInt(),
+            (bgColor.green * 255).roundToInt(),
+            (bgColor.blue * 255).roundToInt()
+        )
+        isAntiAlias = true
+    }
+    val tw = paint.measureText(text)
+    val padH = 10.dp.toPx()
+    val padTop = 16.dp.toPx()
+    val padBottom = 6.dp.toPx()
+    drawContext.canvas.nativeCanvas.drawRoundRect(
+        mid.x - tw / 2f - padH,
+        mid.y - padTop,
+        mid.x + tw / 2f + padH,
+        mid.y + padBottom,
+        10.dp.toPx(),
+        10.dp.toPx(),
+        bgPaint
+    )
+    drawContext.canvas.nativeCanvas.drawText(text, mid.x, mid.y, paint)
 }
