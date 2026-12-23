@@ -131,8 +131,6 @@ private enum class DragTarget {
 
 @Composable
 fun MeasureScreen(
-    historyCount: Int,
-    onOpenHistory: () -> Unit,
     onSaveMeasurement: (MeasurementRecord) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -294,8 +292,6 @@ fun MeasureScreen(
                 step == MeasureStep.CALIBRATE_REF -> "Paso 1 · Ajusta la línea azul"
                 else -> "Paso 2 · Traza la línea roja"
             },
-            historyCount = historyCount,
-            onOpenHistory = onOpenHistory,
             trailingAction = {
                 if (bitmap != null && !photoSavedToGallery) {
                     IconButton(

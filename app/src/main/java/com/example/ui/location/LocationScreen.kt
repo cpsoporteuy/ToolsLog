@@ -80,8 +80,6 @@ import java.util.Locale
 @Composable
 fun LocationScreen(
     savedPoints: List<LocationPoint>,
-    historyCount: Int,
-    onOpenHistory: () -> Unit,
     onSavePoint: (LocationPoint) -> Unit,
     onDeletePoint: (Long) -> Unit,
     onShowMessage: (String) -> Unit,
@@ -238,9 +236,7 @@ fun LocationScreen(
     ) {
         ToolsLogTopBar(
             toolTitle = stringResource(R.string.nav_location),
-            toolSubtitle = "Coordenadas DD / DMS · GPS",
-            historyCount = historyCount,
-            onOpenHistory = onOpenHistory
+            toolSubtitle = "Coordenadas DD / DMS · GPS"
         )
 
         Column(

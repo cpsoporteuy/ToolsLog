@@ -118,8 +118,6 @@ private val SOS_SEQUENCE = listOf(
 
 @Composable
 fun FlashlightScreen(
-    historyCount: Int,
-    onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -252,9 +250,7 @@ fun FlashlightScreen(
                 if (maxTorchLevel > 1) "LED regulable · $maxTorchLevel niveles" else "Flash LED de alta potencia"
             } else {
                 "Modo luz de pantalla"
-            },
-            historyCount = historyCount,
-            onOpenHistory = onOpenHistory
+            }
         )
 
         Column(

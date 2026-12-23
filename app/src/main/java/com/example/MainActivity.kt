@@ -69,7 +69,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.ToolsLogViewModel
 import com.example.ui.compass.CompassScreen
 import com.example.ui.flashlight.FlashlightScreen
-import com.example.ui.history.HistoryScreen
 import com.example.ui.level.LevelScreen
 import com.example.ui.location.LocationScreen
 import com.example.ui.magnifier.MagnifierScreen
@@ -87,8 +86,6 @@ enum class ToolTab(
     LEVEL(R.string.nav_level, iconRes = R.drawable.ic_spirit_level),
     LOCATION(R.string.nav_location, icon = Icons.Rounded.LocationOn)
 }
-
-private enum class OverlayScreen { NONE, HISTORY }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,11 +106,9 @@ class MainActivity : ComponentActivity() {
 fun ToolsLogApp(
     viewModel: ToolsLogViewModel = viewModel()
 ) {
-    val measurements by viewModel.measurements.collectAsStateWithLifecycle()
     val savedLocations by viewModel.savedLocations.collectAsStateWithLifecycle()
 
     var activeTab by rememberSaveable { mutableStateOf(ToolTab.FLASHLIGHT) }
-    var overlay by rememberSaveable { mutableStateOf(OverlayScreen.NONE) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -125,8 +120,6 @@ fun ToolsLogApp(
         }
     }
 
-    val historyCount = measurements.size
-
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
@@ -136,7 +129,7 @@ fun ToolsLogApp(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useRail && overlay == OverlayScreen.NONE) {
+                if (!useRail) {
                     ToolsBottomBar(
                         activeTab = activeTab,
                         onSelectTab = { activeTab = it }
@@ -155,13 +148,10 @@ fun ToolsLogApp(
                         containerColor = MaterialTheme.colorScheme.surface
                     ) {
                         ToolTab.entries.forEach { tab ->
-                            val selected = overlay == OverlayScreen.NONE && activeTab == tab
+                            val selected = activeTab == tab
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = {
-                                    overlay = OverlayScreen.NONE
-                                    activeTab = tab
-                                },
+                                onClick = { activeTab = tab },
                                 icon = {
                                     val label = stringResource(tab.labelRes)
                                     if (tab.iconRes != null) {
@@ -189,53 +179,23 @@ fun ToolsLogApp(
 
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     Crossfade(
-                        targetState = overlay to activeTab,
+                        targetState = activeTab,
                         animationSpec = tween(durationMillis = 180),
                         label = "screen_transition"
-                    ) { (curOverlay, curTab) ->
-                        when (curOverlay) {
-                            OverlayScreen.HISTORY -> {
-                                HistoryScreen(
-                                    records = measurements,
-                                    onBack = { overlay = OverlayScreen.NONE },
-                                    onUpdateNote = { id, label, note ->
-                                        viewModel.updateMeasurementNote(id, label, note)
-                                    },
-                                    onDeleteRecord = { id ->
-                                        viewModel.deleteMeasurement(id)
-                                    },
-                                    onShowMessage = ::showMessage
-                                )
-                            }
-                            OverlayScreen.NONE -> {
-                                when (curTab) {
-                                    ToolTab.FLASHLIGHT -> FlashlightScreen(
-                                        historyCount = historyCount,
-                                        onOpenHistory = { overlay = OverlayScreen.HISTORY }
-                                    )
-                                    ToolTab.MAGNIFIER -> MagnifierScreen(
-                                        historyCount = historyCount,
-                                        onOpenHistory = { overlay = OverlayScreen.HISTORY },
-                                        onShowMessage = ::showMessage
-                                    )
-                                    ToolTab.COMPASS -> CompassScreen(
-                                        historyCount = historyCount,
-                                        onOpenHistory = { overlay = OverlayScreen.HISTORY }
-                                    )
-                                    ToolTab.LEVEL -> LevelScreen(
-                                        historyCount = historyCount,
-                                        onOpenHistory = { overlay = OverlayScreen.HISTORY }
-                                    )
-                                    ToolTab.LOCATION -> LocationScreen(
-                                        savedPoints = savedLocations,
-                                        historyCount = historyCount,
-                                        onOpenHistory = { overlay = OverlayScreen.HISTORY },
-                                        onSavePoint = { viewModel.saveLocationPoint(it) },
-                                        onDeletePoint = { viewModel.deleteLocationPoint(it) },
-                                        onShowMessage = ::showMessage
-                                    )
-                                }
-                            }
+                    ) { curTab ->
+                        when (curTab) {
+                            ToolTab.FLASHLIGHT -> FlashlightScreen()
+                            ToolTab.MAGNIFIER -> MagnifierScreen(
+                                onShowMessage = ::showMessage
+                            )
+                            ToolTab.COMPASS -> CompassScreen()
+                            ToolTab.LEVEL -> LevelScreen()
+                            ToolTab.LOCATION -> LocationScreen(
+                                savedPoints = savedLocations,
+                                onSavePoint = { viewModel.saveLocationPoint(it) },
+                                onDeletePoint = { viewModel.deleteLocationPoint(it) },
+                                onShowMessage = ::showMessage
+                            )
                         }
                     }
                 }

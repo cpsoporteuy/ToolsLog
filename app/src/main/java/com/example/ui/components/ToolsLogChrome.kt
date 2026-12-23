@@ -14,10 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,20 +23,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 
 @Composable
 fun ToolsLogTopBar(
     toolTitle: String,
     toolSubtitle: String,
-    historyCount: Int,
-    onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier,
     trailingAction: @Composable (() -> Unit)? = null
 ) {
@@ -91,42 +81,9 @@ fun ToolsLogTopBar(
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (trailingAction != null) {
+        if (trailingAction != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 trailingAction()
-            }
-            val historyCd = stringResource(R.string.nav_history)
-            Box(contentAlignment = Alignment.TopEnd) {
-                IconButton(
-                    onClick = onOpenHistory,
-                    modifier = Modifier
-                        .testTag("open_history_button")
-                        .semantics { contentDescription = "$historyCd ($historyCount)" }
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.History,
-                        contentDescription = historyCd,
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                if (historyCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 6.dp, end = 6.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .border(1.dp, MaterialTheme.colorScheme.background, CircleShape)
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (historyCount > 99) "99+" else historyCount.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
-                }
             }
         }
     }

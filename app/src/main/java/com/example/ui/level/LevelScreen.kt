@@ -112,8 +112,6 @@ private fun formatAngle(deg: Float, unit: SlopeUnit): String {
 
 @Composable
 fun LevelScreen(
-    historyCount: Int,
-    onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -250,8 +248,6 @@ fun LevelScreen(
         ToolsLogTopBar(
             toolTitle = stringResource(R.string.nav_level),
             toolSubtitle = "Superficie, horizontal, plomada e inclinómetro",
-            historyCount = historyCount,
-            onOpenHistory = onOpenHistory,
             trailingAction = {
                 StatusPill(
                     text = if (isLevelNow) "NIVELADO" else if (isFrozen) "RETENIDO" else "ACTIVO",
