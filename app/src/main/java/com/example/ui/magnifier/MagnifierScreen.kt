@@ -13,6 +13,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -51,9 +53,11 @@ import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,11 +105,13 @@ import com.example.R
 import com.example.ui.components.InstrumentCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.ToolsLogTopBar
+import com.example.utils.GalleryUtils
 import com.example.utils.ImageUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -151,6 +157,7 @@ private fun filterMatrixValues(filter: MagFilter): FloatArray {
 fun MagnifierScreen(
     historyCount: Int,
     onOpenHistory: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -174,7 +181,9 @@ fun MagnifierScreen(
     }
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    var imageCaptureRef by remember { mutableStateOf<ImageCapture?>(null) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var isSavingPhoto by remember { mutableStateOf(false) }
 
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var minZoom by remember { mutableFloatStateOf(1f) }
@@ -210,6 +219,130 @@ fun MagnifierScreen(
                     frozenOffset = Offset.Zero
                 }
             }
+        }
+    }
+
+    val savedMsg = stringResource(R.string.gallery_photo_saved)
+    val errorMsg = stringResource(R.string.gallery_photo_error)
+    val storagePermMsg = stringResource(R.string.gallery_permission_required)
+
+    fun performSaveToGallery() {
+        if (isSavingPhoto) return
+        val filterMatrix = if (activeFilter == MagFilter.NORMAL) null else filterMatrixValues(activeFilter)
+        val snapFrozen = frozenBitmap
+        if (snapFrozen != null) {
+            isSavingPhoto = true
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    GalleryUtils.saveBitmapToGallery(
+                        context = context,
+                        bitmap = snapFrozen,
+                        colorMatrixValues = filterMatrix,
+                        prefix = "ToolsLog_Lupa"
+                    )
+                }
+                isSavingPhoto = false
+                if (res.isSuccess) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onShowMessage(savedMsg)
+                } else {
+                    onShowMessage(errorMsg)
+                }
+            }
+            return
+        }
+
+        val capture = imageCaptureRef
+        if (capture != null) {
+            isSavingPhoto = true
+            val tempFile = File(context.cacheDir, "lupa_capture_${System.currentTimeMillis()}.jpg")
+            val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
+            capture.takePicture(
+                outputOptions,
+                ContextCompat.getMainExecutor(context),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                try {
+                                    GalleryUtils.saveImageFileToGallery(
+                                        context = context,
+                                        sourceFile = tempFile,
+                                        colorMatrixValues = filterMatrix,
+                                        prefix = "ToolsLog_Lupa"
+                                    )
+                                } finally {
+                                    tempFile.delete()
+                                }
+                            }
+                            isSavingPhoto = false
+                            if (res.isSuccess) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onShowMessage(savedMsg)
+                            } else {
+                                onShowMessage(errorMsg)
+                            }
+                        }
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        tempFile.delete()
+                        val fallback = previewViewRef?.bitmap
+                        if (fallback != null) {
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    GalleryUtils.saveBitmapToGallery(
+                                        context = context,
+                                        bitmap = fallback,
+                                        colorMatrixValues = filterMatrix,
+                                        prefix = "ToolsLog_Lupa"
+                                    )
+                                }
+                                isSavingPhoto = false
+                                onShowMessage(if (res.isSuccess) savedMsg else errorMsg)
+                            }
+                        } else {
+                            isSavingPhoto = false
+                            onShowMessage(errorMsg)
+                        }
+                    }
+                }
+            )
+            return
+        }
+
+        val previewSnap = previewViewRef?.bitmap
+        if (previewSnap != null) {
+            isSavingPhoto = true
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    GalleryUtils.saveBitmapToGallery(
+                        context = context,
+                        bitmap = previewSnap,
+                        colorMatrixValues = filterMatrix,
+                        prefix = "ToolsLog_Lupa"
+                    )
+                }
+                isSavingPhoto = false
+                onShowMessage(if (res.isSuccess) savedMsg else errorMsg)
+            }
+        } else {
+            onShowMessage(errorMsg)
+        }
+    }
+
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) performSaveToGallery()
+        else onShowMessage(storagePermMsg)
+    }
+
+    fun requestSavePhoto() {
+        if (GalleryUtils.hasLegacyStoragePermission(context)) {
+            performSaveToGallery()
+        } else {
+            legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
 
@@ -556,6 +689,9 @@ fun MagnifierScreen(
                                         val preview = Preview.Builder().build().also {
                                             it.setSurfaceProvider(previewView.surfaceProvider)
                                         }
+                                        val imageCapture = ImageCapture.Builder()
+                                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                            .build()
                                         val selector = when {
                                             provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
                                             provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
@@ -566,7 +702,14 @@ fun MagnifierScreen(
                                             return@addListener
                                         }
                                         provider.unbindAll()
-                                        val cam = provider.bindToLifecycle(lifecycleOwner, selector, preview)
+                                        val cam = try {
+                                            val bound = provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
+                                            imageCaptureRef = imageCapture
+                                            bound
+                                        } catch (_: Exception) {
+                                            imageCaptureRef = null
+                                            provider.bindToLifecycle(lifecycleOwner, selector, preview)
+                                        }
                                         cameraRef = cam
                                         hasTorch = cam.cameraInfo.hasFlashUnit()
                                         cam.cameraInfo.zoomState.value?.let { zs ->
@@ -793,12 +936,13 @@ fun MagnifierScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Action buttons: Torch, Freeze/Resume, Exposure
+                // Action buttons: Torch, Freeze/Resume, Save to gallery, Exposure
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(
+                    IconButton(
                         onClick = {
                             val next = !torchOn
                             torchOn = next
@@ -807,24 +951,56 @@ fun MagnifierScreen(
                         },
                         enabled = hasTorch && frozenBitmap == null,
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("mag_torch_button"),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (torchOn) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                            contentColor = if (torchOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (torchOn) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainer
+                            )
+                            .testTag("mag_torch_button")
                     ) {
                         Icon(
                             imageVector = if (torchOn) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            contentDescription = stringResource(R.string.mag_torch),
+                            tint = if (torchOn) MaterialTheme.colorScheme.primary
+                            else if (hasTorch && frozenBitmap == null) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = stringResource(R.string.mag_torch), maxLines = 1)
                     }
 
                     Button(
+                        onClick = { requestSavePhoto() },
+                        enabled = !isSavingPhoto && (frozenBitmap != null || (hasCameraPermission && cameraAvailable)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("mag_save_photo_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        if (isSavingPhoto) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.SaveAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_save),
+                            maxLines = 1
+                        )
+                    }
+
+                    OutlinedButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             if (frozenBitmap != null) {
@@ -841,12 +1017,12 @@ fun MagnifierScreen(
                         },
                         enabled = frozenBitmap != null || (hasCameraPermission && cameraAvailable),
                         modifier = Modifier
-                            .weight(1.2f)
+                            .weight(1.1f)
                             .height(48.dp)
                             .testTag("mag_freeze_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (frozenBitmap != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                            contentColor = if (frozenBitmap != null) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (frozenBitmap != null) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                            contentColor = if (frozenBitmap != null) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
                         )
                     ) {
                         Icon(
@@ -866,6 +1042,7 @@ fun MagnifierScreen(
                         onClick = { showExposureSlider = !showExposureSlider },
                         enabled = exposureRange.last > exposureRange.first && frozenBitmap == null,
                         modifier = Modifier
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(
                                 if (showExposureSlider) MaterialTheme.colorScheme.secondaryContainer
@@ -876,7 +1053,9 @@ fun MagnifierScreen(
                         Icon(
                             imageVector = Icons.Rounded.Exposure,
                             contentDescription = stringResource(R.string.mag_exposure),
-                            tint = if (showExposureSlider) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
+                            tint = if (showExposureSlider) MaterialTheme.colorScheme.secondary
+                            else if (exposureRange.last > exposureRange.first && frozenBitmap == null) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                         )
                     }
                 }

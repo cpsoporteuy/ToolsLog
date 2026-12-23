@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LinearScale
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +41,6 @@ fun ToolsLogTopBar(
     historyCount: Int,
     onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenLevel: (() -> Unit)? = null,
     trailingAction: @Composable (() -> Unit)? = null
 ) {
     Row(
@@ -96,18 +94,6 @@ fun ToolsLogTopBar(
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (trailingAction != null) {
                 trailingAction()
-            }
-            val openLevel = onOpenLevel ?: com.example.LocalOpenLevelAction.current
-            IconButton(
-                onClick = openLevel,
-                modifier = Modifier.testTag("open_level_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.LinearScale,
-                    contentDescription = "Abrir nivel",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(22.dp)
-                )
             }
             val historyCd = stringResource(R.string.nav_history)
             Box(contentAlignment = Alignment.TopEnd) {

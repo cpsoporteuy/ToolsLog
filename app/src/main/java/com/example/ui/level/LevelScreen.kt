@@ -7,7 +7,6 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.view.Surface
 import android.view.WindowManager
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -30,7 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ExposureZero
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -75,6 +73,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.ui.components.InstrumentCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.ToolsLogTopBar
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -113,11 +112,10 @@ private fun formatAngle(deg: Float, unit: SlopeUnit): String {
 
 @Composable
 fun LevelScreen(
-    onBack: () -> Unit,
+    historyCount: Int,
+    onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler { onBack() }
-
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
@@ -249,41 +247,19 @@ fun LevelScreen(
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Header bar with Back arrow
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.testTag("level_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.cd_back),
-                    tint = MaterialTheme.colorScheme.onBackground
+        ToolsLogTopBar(
+            toolTitle = stringResource(R.string.nav_level),
+            toolSubtitle = "Superficie, horizontal, plomada e inclinómetro",
+            historyCount = historyCount,
+            onOpenHistory = onOpenHistory,
+            trailingAction = {
+                StatusPill(
+                    text = if (isLevelNow) "NIVELADO" else if (isFrozen) "RETENIDO" else "ACTIVO",
+                    accentColor = if (isFrozen) MaterialTheme.colorScheme.secondary else levelColor,
+                    modifier = Modifier.padding(end = 4.dp)
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Nivel",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Superficie, horizontal, plomada e inclinómetro",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            StatusPill(
-                text = if (isLevelNow) "NIVELADO" else if (isFrozen) "RETENIDO" else "ACTIVO",
-                accentColor = if (isFrozen) MaterialTheme.colorScheme.secondary else levelColor,
-                modifier = Modifier.padding(end = 10.dp)
-            )
-        }
+        )
 
         Column(
             modifier = Modifier

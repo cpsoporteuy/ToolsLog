@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.SquareFoot
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.ZoomOutMap
@@ -85,6 +86,7 @@ import com.example.data.MeasureMode
 import com.example.data.MeasurementRecord
 import com.example.ui.components.InstrumentCard
 import com.example.ui.components.ToolsLogTopBar
+import com.example.utils.GalleryUtils
 import com.example.utils.ImageUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -140,6 +142,9 @@ fun MeasureScreen(
 
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
+    var lastCapturedFile by remember { mutableStateOf<File?>(null) }
+    var photoSavedToGallery by remember { mutableStateOf(false) }
 
     var step by remember { mutableStateOf(MeasureStep.CALIBRATE_REF) }
     var selectedRefId by remember { mutableStateOf(QUICK_REFS.first().id) }
@@ -187,15 +192,63 @@ fun MeasureScreen(
         }
     }
 
+    val photoSavedMsg = stringResource(R.string.gallery_photo_saved)
+    val photoErrorMsg = stringResource(R.string.gallery_photo_error)
+    val storagePermMsg = stringResource(R.string.gallery_permission_required)
+
+    fun saveCurrentPhotoToGallery() {
+        val file = lastCapturedFile
+        val bmp = bitmap
+        if (file == null && bmp == null) return
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                if (file != null && file.exists()) {
+                    GalleryUtils.saveImageFileToGallery(context, file, prefix = "ToolsLog_Medir")
+                } else if (bmp != null) {
+                    GalleryUtils.saveBitmapToGallery(context, bmp, prefix = "ToolsLog_Medir")
+                } else {
+                    Result.failure(IllegalStateException("Sin foto"))
+                }
+            }
+            if (result.isSuccess) {
+                photoSavedToGallery = true
+                onShowMessage(photoSavedMsg)
+            } else {
+                onShowMessage(photoErrorMsg)
+            }
+        }
+    }
+
+    val legacyStorageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) saveCurrentPhotoToGallery()
+        else onShowMessage(storagePermMsg)
+    }
+
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
-    ) { uri -> if (uri != null) loadUri(uri) }
+    ) { uri ->
+        if (uri != null) {
+            lastCapturedFile = null
+            photoSavedToGallery = true
+            loadUri(uri)
+        }
+    }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
         val uri = pendingCaptureUri
-        if (success && uri != null) loadUri(uri)
+        val file = pendingCaptureFile
+        if (success && uri != null) {
+            lastCapturedFile = file
+            photoSavedToGallery = false
+            loadUri(uri)
+            if (file != null && GalleryUtils.hasLegacyStoragePermission(context)) {
+                saveCurrentPhotoToGallery()
+            }
+        }
     }
 
     fun launchCameraCapture() {
@@ -203,6 +256,7 @@ fun MeasureScreen(
             val dir = File(context.cacheDir, "photos").apply { mkdirs() }
             val file = File(dir, "toolslog_${System.currentTimeMillis()}.jpg")
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            pendingCaptureFile = file
             pendingCaptureUri = uri
             takePictureLauncher.launch(uri)
         } catch (_: Exception) {
@@ -243,6 +297,24 @@ fun MeasureScreen(
             historyCount = historyCount,
             onOpenHistory = onOpenHistory,
             trailingAction = {
+                if (bitmap != null && !photoSavedToGallery) {
+                    IconButton(
+                        onClick = {
+                            if (GalleryUtils.hasLegacyStoragePermission(context)) {
+                                saveCurrentPhotoToGallery()
+                            } else {
+                                legacyStorageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            }
+                        },
+                        modifier = Modifier.testTag("measure_save_photo_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SaveAlt,
+                            contentDescription = stringResource(R.string.action_save_photo),
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
                 if (bitmap != null && viewZoom > 1.02f) {
                     IconButton(
                         onClick = {
